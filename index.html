@@ -640,7 +640,9 @@ function normBlock(x){x=isObj(x)?x:{};const n=v=>v==null||v===""?null:Math.max(0
   if(x.bt){const bt=btList().find(q=>q.code===x.bt);if(bt){slots=(bt.slots||[]).map(s=>{const v=slotOf(slotKey(s));v.ills=v.it?[v.it]:[];return v;});lotOther=Math.max(0,(+bt.total||0)-slots.length);}}
   const pairs=slots.filter(s=>s.it),buys=slots.filter(s=>!s.it).map(s=>s.biz);
   const hasCounts=!!x.bt||!!x.lot||Array.isArray(x.slots)||Array.isArray(x.pairs)||Array.isArray(x.buys)||x.ill!=null||x.legal!=null||x.purchasable!=null;
-  return{bt:x.bt||null,lot:x.lot||null,legal:hasCounts?buys.length:null,ill:hasCounts?pairs.length:null,nonPlay:lotOther!=null?lotOther:n(x.nonPlay),slots,pairs,buys,tpl:x.tpl||null,illegal:Array.isArray(x.illegal)?x.illegal:[],robbery:x.robbery||null,other:x.other||null,notes:x.notes||"",reqIll:null,reqBuy:buys.filter(Boolean),vals:isObj(x.vals)?x.vals:{}};}
+  return{bt:x.bt||null,lot:x.lot||null,legal:hasCounts?buys.length:null,ill:hasCounts?pairs.length:null,nonPlay:lotOther!=null?lotOther:n(x.nonPlay),slots,pairs,buys,tpl:x.tpl||null,illegal:Array.isArray(x.illegal)?x.illegal:[],robbery:x.robbery||null,other:x.other||null,notes:x.notes||"",reqIll:null,reqBuy:buys.filter(Boolean),vals:isObj(x.vals)?x.vals:{},lmRec:x.lmRec!=null?!!x.lmRec:slots.some(s=>s.rec)};}
+const LANDMARKS={CITYHALL:"It has no business and cannot be bought.",POLICE:"In the game it is the police station, owned by the police.",TERMINAL:"It has no business and cannot be bought.",CHURCH:"It has no business and cannot be bought."};
+function blockLandmark(b){for(const [x,y] of b.cells){const c=cellAt(x,y).b;if(c&&LANDMARKS[c])return c;}return null;}
 function lotList(){return(st.d&&st.d.cfg&&Array.isArray(st.d.cfg.lots))?st.d.cfg.lots:[];}
 function itList(){return(st.d&&st.d.cfg&&Array.isArray(st.d.cfg.illegalTemplates))?st.d.cfg.illegalTemplates:[];}
 function itName(it,ops){if(it&&it.name)return it.name;return(it&&it.ops&&it.ops.length)?it.ops.map(c=>((ops||list("operations")).find(o=>o.code===c)||{}).name||c).join(" + "):"Empty template";}
@@ -673,6 +675,7 @@ function issues(){
   for(const k of Object.keys(st.d.edges)){const v=st.d.edges[k];const p=k.split("_");if(!I.streets.has(v))add("error",+p[1],Math.min(+p[2],H-1),'Unknown street "'+v+'"');}
   for(const b of computeBlocks().blocks){
     const ns=blockNbs(b);if(ns.length>1)add("error",b.ax,b.ay,"Block spans "+ns.length+" neighborhoods ("+ns.join(", ")+")");
+    if(blockLandmark(b))continue;
     const bd=blockData(b);if(!bd){add("warn",b.ax,b.ay,"Block has no gameplay data");continue;}
     const d=normBlock(bd.data);
     if(d.robbery&&!I.robbery.has(d.robbery))add("error",b.ax,b.ay,'Unknown robbery level "'+d.robbery+'"');
@@ -1112,11 +1115,15 @@ function blockSlotsSec(d,t,bo){
   const ill=slots.filter(s=>(s.ills||[]).length).length,only=slots.length-ill;
   const warn=ill>MAX_LI?"More than "+MAX_LI+" legal with illegal.":only>MAX_LO?"More than "+MAX_LO+" legal only.":"";
   h+='<p class="'+(warn?"note warn":"muted")+'" style="font-size:12.5px">'+esc(warn||(ill+" with illegal · "+only+" legal only · "+other+" other"))+"</p>";
-  h+='<p class="muted" style="font-size:12.5px">With more than one illegal, Unity picks one of them at random.</p>';
+  h+='<p class="muted" style="font-size:12.5px">The building can run every illegal listed. If the player or a gang owns it, the first one is running when the game starts.</p>';
   return h+"</div>";
+}
+function landmarkSec(lm,d){
+  return'<div class="sec"><h3>Landmark</h3><p class="note"><b>'+esc(nameOf("buildings",lm))+"</b> is a landmark, so it needs no legal or illegal. "+esc(LANDMARKS[lm])+'</p><div class="gslot-flags"><label title="Crews can be recruited here"><input type="checkbox" data-gs="lmrec"'+(d.lmRec?" checked":"")+">Recruitment site</label></div></div>";
 }
 function gsAction(t){
   const f=t.dataset.gs,i=+t.dataset.i,dd=+(t.dataset.gsd||0);
+  if(f==="lmrec"){editBlock(d=>{d.lmRec=t.checked;});return;}
   if((f==="illadd"||f==="biz"||f==="own"||f==="rob")&&t.tagName!=="SELECT")return;
   editBlock(d=>{d.bt=null;const S=d.slots;const other=Math.max(0,+d.nonPlay||0);
     const val=()=>Math.max(0,parseInt(t.value,10)||0);
@@ -1141,15 +1148,16 @@ function gameplayPanel(C){
   h+='<div class="blockline"><b>Block '+esc(cellName(b.ax,b.ay))+"</b><span>"+esc(ns.map(c=>nameOf("neighborhoods",c)).join(", ")||"No neighborhood")+"</span></div>";
   if(ns.length>1)h+='<p class="note warn">This block touches '+ns.length+" neighborhoods. Add a street between them.</p>";
   const bo=(b.cells.map(([x,y])=>cellAt(x,y).o).find(Boolean))||"";
-  h+=blockSlotsSec(d,t,bo);
+  const lm=blockLandmark(b);
+  h+=lm?landmarkSec(lm,d):blockSlotsSec(d,t,bo);
   const types={};for(const [x,y] of b.cells){const tt=cellAt(x,y).b;if(tt)types[tt]=(types[tt]||0)+1;}
   const mk=[];for(const [x,y] of b.cells){const m=cellAt(x,y).m;if(m)mk.push(m+" "+cellName(x,y));}
   const ro=list("robbery");
   const opt=cur=>'<option value="">Not set</option>'+ro.map(r=>'<option value="'+esc(r.code)+'"'+(cur===r.code?" selected":"")+">"+esc(r.name||r.code)+"</option>").join("");
   let more='<dl class="kv"><dt>Lots</dt><dd>'+b.cells.length+"</dd><dt>Building look</dt><dd>"+(Object.keys(types).length?esc(Object.entries(types).map(([k,v])=>v+"× "+k).join(", ")):"none yet")+"</dd>"+"</dl>";
-  more+='<div class="field"><label for="f-rob">Robbery, playable buildings (each building can change it)</label><select id="f-rob">'+opt(d.robbery||"")+'</select></div><div class="field"><label for="f-other">Robbery, other buildings</label><select id="f-other">'+opt(d.other||"")+"</select></div>";
+  if(!lm)more+='<div class="field"><label for="f-rob">Robbery, playable buildings (each building can change it)</label><select id="f-rob">'+opt(d.robbery||"")+'</select></div><div class="field"><label for="f-other">Robbery, other buildings</label><select id="f-other">'+opt(d.other||"")+"</select></div>";
   more+='<div class="field"><label for="f-notes">Notes (not imported)</label><textarea id="f-notes">'+esc(d.notes)+"</textarea></div>";
-  more+='<div class="field"><label for="f-bt">Block type (optional)</label><div class="slot"><select id="f-bt" aria-label="Block type"><option value="">None</option>'+T.map(x=>'<option value="'+esc(x.code)+'"'+(raw.bt===x.code?" selected":"")+">"+esc(x.name||x.code)+"</option>").join("")+'<option value="__new">+ New block type…</option></select>'+(t?'<button class="btn sm" type="button" data-btedit="'+esc(t.code)+'">Edit</button>':"")+'</div><small>A block type fills the buildings above for you.</small></div>';
+  if(!lm)more+='<div class="field"><label for="f-bt">Block type (optional)</label><div class="slot"><select id="f-bt" aria-label="Block type"><option value="">None</option>'+T.map(x=>'<option value="'+esc(x.code)+'"'+(raw.bt===x.code?" selected":"")+">"+esc(x.name||x.code)+"</option>").join("")+'<option value="__new">+ New block type…</option></select>'+(t?'<button class="btn sm" type="button" data-btedit="'+esc(t.code)+'">Edit</button>':"")+'</div><small>A block type fills the buildings above for you.</small></div>';
   if(bd&&bd.key!==b.anchor)more+='<p class="note">This data was saved when the block had another shape. The next edit moves it to '+esc(cellName(b.ax,b.ay))+".</p>";
   h+='<details class="more" id="more-info"'+(st.moreOpen?" open":"")+'><summary>Show more info</summary><div class="more-body">'+more+"</div></details>";
   return h;
@@ -1245,7 +1253,8 @@ function saveBlock(){
   set("nonPlay",n("f-np"));
   const btS=$("#f-bt");if(btS){if(btS.value==="__new"){renderPanel();openConfig("blocktypes");const nb=document.querySelector('button[data-bx="new"]');if(nb)nb.click();return;}d.bt=btS.value||null;}
   const lotSel=$("#f-lot");if(lotSel){if(lotSel.value==="__new"){renderPanel();openConfig("lotdata");lotAdd();return;}d.lot=lotSel.value||null;}
-  if($("#f-rob")){d.robbery=$("#f-rob").value||null;d.other=$("#f-other").value||null;d.notes=$("#f-notes").value||"";}
+  if($("#f-rob")){d.robbery=$("#f-rob").value||null;d.other=$("#f-other").value||null;}
+  if($("#f-notes"))d.notes=$("#f-notes").value||"";
   const vals={};let any=false;for(const v of VALUES){const el=$("#f-v-"+v.k);if(!el)continue;any=true;if(el.value!=="")vals[v.k]=Math.max(0,Number(el.value)||0);}if(any)d.vals=vals;
   if(JSON.stringify(d)===JSON.stringify(was))return;
   pushUndo();
@@ -1765,8 +1774,8 @@ function buildExport(){
   const W=gw(),H=gh();const cells=[];
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){const c=cellAt(x,y);cells.push({cell:cellName(x,y),x,y,ground:terrainAt(x,y),lot:isLot(x,y),building:c.b||null,marker:null,neighborhood:c.n||null,owner:c.o||null});}
   const edges=Object.keys(st.d.edges).map(k=>{const p=k.split("_");return{dir:p[0],x:+p[1],y:+p[2],street:st.d.edges[k],between:edgeLabel(k)};});
-  const blocks=computeBlocks().blocks.map(b=>{const bd=blockData(b);const d=normBlock(bd?bd.data:null);const ns=blockNbs(b);const nb=ns.length===1?ns[0]:null;const it=nb&&st.idx.neighborhoods.get(nb);
-    return{id:cellName(b.ax,b.ay),cells:b.cells.map(([x,y])=>cellName(x,y)),neighborhood:nb,district:it&&it.district||null,template:d.tpl,blockType:d.bt,legal:d.legal,illegalCount:d.ill,notPlayable:d.nonPlay,buildings:blockTotal(d),purchasable:d.legal,illegal:d.illegal,robbery:d.robbery,otherRobbery:d.other,notes:d.notes,requiredIllegal:d.reqIll,requiredPurchase:d.reqBuy,random:d.buys.filter(x=>!x).length,slots:d.slots.map(s=>({legal:s.biz||"*",illegal:s.it||"",illegalPool:(s.ills||[]).filter(c=>c!=="*"),recruitment:!!s.rec,notForSale:!!s.noBuy,owner:s.own||null,robbery:s.rob||null})),values:d.vals,valueList:pairs(d.vals)};});
+  const blocks=computeBlocks().blocks.map(b=>{const bd=blockData(b);const d=normBlock(bd?bd.data:null);const ns=blockNbs(b);const nb=ns.length===1?ns[0]:null;const it=nb&&st.idx.neighborhoods.get(nb);const lm=blockLandmark(b);
+    return{id:cellName(b.ax,b.ay),cells:b.cells.map(([x,y])=>cellName(x,y)),neighborhood:nb,district:it&&it.district||null,template:d.tpl,blockType:d.bt,legal:d.legal,illegalCount:d.ill,notPlayable:d.nonPlay,buildings:blockTotal(d),purchasable:d.legal,illegal:d.illegal,robbery:d.robbery,otherRobbery:d.other,notes:d.notes,requiredIllegal:d.reqIll,requiredPurchase:d.reqBuy,random:d.buys.filter(x=>!x).length,landmark:lm,landmarkRecruitment:!!(lm&&d.lmRec),slots:lm?[]:d.slots.map(s=>({legal:s.biz||"*",illegal:s.it||"",illegalPool:(s.ills||[]).filter(c=>c!=="*"),recruitment:!!s.rec,notForSale:!!s.noBuy,owner:s.own||null,robbery:s.rob||null})),values:d.vals,valueList:pairs(d.vals)};});
   return{format:"philly-map-planner",version:1,exportedAt:new Date().toISOString(),source:st.d.source||null,grid:{width:W,height:H,cellMeters:+st.d.cfg.cellMeters||25,roadWidth:+st.d.cfg.roadWidth||14,sidewalk:+st.d.cfg.sidewalk||3,origin:"A1 is the top-left cell; x grows right, y grows down"},config:st.d.cfg,economy:economyExport(),cells,edges,blocks,review:st.d.review||[],issues:issues().map(i=>({severity:i.sev,cell:i.at,text:i.text}))};
 }
 function growGrid(side,n){
