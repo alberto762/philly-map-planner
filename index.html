@@ -377,6 +377,9 @@ body{font-size:14px;line-height:1.45}
 .nav .sep{width:1px;background:var(--line);margin:10px 8px;flex:none}
 .nav .grow{flex:1;min-width:8px}
 .igroups{display:grid;gap:8px}
+.ifix{display:grid;gap:6px}
+.ifix-opts{display:grid;gap:6px}
+.ifix-opts .btn{white-space:normal;text-align:left;justify-content:flex-start;width:100%}
 .igroup{border:1px solid var(--line);border-radius:9px;background:var(--surface-2);overflow:hidden}
 .igroup.error{border-color:var(--danger)}
 .igroup summary{display:flex;align-items:center;gap:10px;padding:10px 12px;cursor:pointer;list-style:none}
@@ -644,6 +647,17 @@ function normBlock(x){x=isObj(x)?x:{};const n=v=>v==null||v===""?null:Math.max(0
   const hasCounts=!!x.bt||!!x.lot||Array.isArray(x.slots)||Array.isArray(x.pairs)||Array.isArray(x.buys)||x.ill!=null||x.legal!=null||x.purchasable!=null;
   return{bt:x.bt||null,lot:x.lot||null,legal:hasCounts?buys.length:null,ill:hasCounts?pairs.length:null,nonPlay:lotOther!=null?lotOther:n(x.nonPlay),slots,pairs,buys,tpl:x.tpl||null,illegal:Array.isArray(x.illegal)?x.illegal:[],robbery:x.robbery||null,other:x.other||null,notes:x.notes||"",reqIll:null,reqBuy:buys.filter(Boolean),vals:isObj(x.vals)?x.vals:{},lmRec:x.lmRec!=null?!!x.lmRec:slots.some(s=>s.rec)};}
 const LANDMARKS={CITYHALL:"It has no business and cannot be bought.",POLICE:"In the game it is the police station, owned by the police.",TERMINAL:"It has no business and cannot be bought.",CHURCH:"It has no business and cannot be bought."};
+const LANDMARK_CELLS={CITYHALL:2,TERMINAL:2};
+function landmarkFixes(b,lm){const B=computeBlocks();const out=[];const seen=new Set();const home=b.cells.find(([x,y])=>cellAt(x,y).b===lm)||b.cells[0];const n0=cellAt(home[0],home[1]).n||null;
+  for(const [x,y] of b.cells)for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=B.W||ny>=B.H||!isLot(nx,ny))continue;const bi=B.id[ny*B.W+nx];if(bi===b.i||bi<0||B.blocks[bi].cells.length!==1)continue;const c=cellAt(nx,ny);if(c.b&&LANDMARKS[c.b])continue;if(c.n&&n0&&c.n!==n0)continue;const k=key(nx,ny);if(seen.has(k))continue;seen.add(k);
+    out.push({x:nx,y:ny,fx:x,fy:y,label:"Join "+cellName(nx,ny)+(c.b?" (now "+nameOf("buildings",c.b)+")":" (empty lot)")});}
+  return out;}
+function joinLandmark(x,y,nx,ny){const B=computeBlocks();const b=B.blocks[B.id[y*B.W+x]];if(!b)return;const lm=blockLandmark(b);if(!lm)return;const bd=blockData(b);const home=cellAt(x,y);
+  const from=b.cells.find(([cx,cy])=>Math.abs(cx-nx)+Math.abs(cy-ny)===1);if(!from)return;
+  pushUndo();const nk=key(nx,ny);delete st.d.blocks[nk];if(bd){delete st.d.blocks[bd.key];for(const k of bd.legacy)delete st.d.blocks[k];}
+  setCell(nk,"b",lm);if(home.n)setCell(nk,"n",home.n);setCell(nk,"o",home.o||null);setEdge(edgeKey(from[0],from[1],nx,ny),null);
+  const nb=computeBlocks();const merged=nb.blocks[nb.id[y*nb.W+x]];if(bd&&merged)st.d.blocks[merged.anchor]=bd.data;
+  save();render();toast(nameOf("buildings",lm)+" now also uses "+cellName(nx,ny)+". The street between them was removed.");}
 function blockLandmark(b){for(const [x,y] of b.cells){const c=cellAt(x,y).b;if(c&&LANDMARKS[c])return c;}return null;}
 function lotList(){return(st.d&&st.d.cfg&&Array.isArray(st.d.cfg.lots))?st.d.cfg.lots:[];}
 function itList(){return(st.d&&st.d.cfg&&Array.isArray(st.d.cfg.illegalTemplates))?st.d.cfg.illegalTemplates:[];}
@@ -677,7 +691,11 @@ function issues(){
   for(const k of Object.keys(st.d.edges)){const v=st.d.edges[k];const p=k.split("_");if(!I.streets.has(v))add("error",+p[1],Math.min(+p[2],H-1),'Unknown street "'+v+'"');}
   for(const b of computeBlocks().blocks){
     const ns=blockNbs(b);if(ns.length>1)add("error",b.ax,b.ay,"Block spans "+ns.length+" neighborhoods ("+ns.join(", ")+")");
-    if(blockLandmark(b))continue;
+    const lm=blockLandmark(b);
+    if(lm){const need=LANDMARK_CELLS[lm]||1;const have=b.cells.filter(([x,y])=>cellAt(x,y).b===lm).length;
+      if(have<need){const at=b.cells.find(([x,y])=>cellAt(x,y).b===lm)||[b.ax,b.ay];const fixes=landmarkFixes(b,lm);
+        add("error",at[0],at[1],nameOf("buildings",lm)+" needs "+need+" cells side by side, it has "+have+(fixes.length?". Pick a cell to join below":". No free 1-cell block next to it: clear a neighbour block first"));out[out.length-1].fixes=fixes;}
+      continue;}
     const bd=blockData(b);if(!bd){add("warn",b.ax,b.ay,"Block has no gameplay data");continue;}
     const d=normBlock(bd.data);
     if(d.robbery&&!I.robbery.has(d.robbery))add("error",b.ax,b.ay,'Unknown robbery level "'+d.robbery+'"');
@@ -1282,7 +1300,8 @@ function checkPanel(){
   iss.forEach((i,n)=>{const k=i.sev+"|"+i.text.replace(/"[^"]*"/g,"").replace(/\([^)]*\)/g,"").replace(/\d+/g,"#");let g=byKey[k];if(!g){g=byKey[k]={sev:i.sev,title:i.text,items:[]};groups.push(g);}g.items.push(n);});
   groups.sort((a,b)=>(a.sev==="error"?0:1)-(b.sev==="error"?0:1)||b.items.length-a.items.length);
   h+='<div class="igroups">'+groups.map(g=>{const one=g.items.length===1;
-    const row=n=>{const i=iss[n];return'<button class="issue" type="button" data-issue="'+n+'"><span class="at">'+esc(i.at)+"</span><span>"+esc(i.text)+"</span></button>";};
+    const row=n=>{const i=iss[n];const b='<button class="issue" type="button" data-issue="'+n+'"><span class="at">'+esc(i.at)+"</span><span>"+esc(i.text)+"</span></button>";
+      return i.fixes&&i.fixes.length?'<div class="ifix">'+b+'<div class="ifix-opts">'+i.fixes.map(f=>'<button class="btn" type="button" data-lmfix="'+f.fx+"|"+f.fy+"|"+f.x+"|"+f.y+'">'+esc(f.label)+"</button>").join("")+"</div></div>":b;};
     return'<details class="igroup '+g.sev+'"'+(g.sev==="error"||groups.length===1?" open":"")+'><summary><span class="sev '+g.sev+'">'+(g.sev==="error"?"Error":"Warning")+'</span><span class="ititle">'+esc(one?g.title:g.title.replace(/\d+/g,"n"))+'</span><span class="icount">'+g.items.length+'</span></summary><div class="ilist">'+g.items.slice(0,200).map(row).join("")+(g.items.length>200?'<p class="muted">'+(g.items.length-200)+" more.</p>":"")+"</div></details>";}).join("")+"</div>";
   return h;
 }
@@ -1819,7 +1838,7 @@ function render(){renderSide();renderToolbar();renderMap();renderPanel();renderC
 
 document.addEventListener("click",e=>{
   if(e.target.matches&&e.target.matches("[data-modal-bg]")){if(cloud.first||cloud.conflict)return;closeModal();return;}
-  const t=e.target.closest("button[data-bx],[data-btsel],button[data-btact],[data-btedit],[data-xls],[data-mxdel],button[data-lx],[data-slotadd],[data-slotdel],[data-itadd],[data-itdel],[data-itop],button[data-sx],[data-mx],#demand-paste,#demand-apply,#fill-btn,[data-bump],#sel-btn,#copy-btn,#paste-btn,#tpl-starter,[data-gmode],[data-tpl],[data-cfgopen],#lg-forgot,[data-unmember],#cloud-btn,#cloud-signin,#cloud-signout,#cloud-retry,#cloud-version,#cloud-history,[data-restore],#cloud-use-shared,#cloud-upload-mine,#cloud-load-theirs,#cloud-keep-mine,[data-cfgtab],[data-dup],button[data-gs],[data-sort],[data-mv],[data-rsdel],#cfg-close,#cfg-close-save,#cfg-close-discard,[data-step],[data-brush],[data-bmode],[data-add],[data-del],[data-issue],[data-zoom],[data-grow],#cfg-save,#cfg-reset,#export-btn,#export-btn2,#import-btn,#seed-btn,[data-seed],#undo,#redo,[data-modal-close],#modal-copy,#import-confirm");
+  const t=e.target.closest("button[data-bx],[data-btsel],button[data-btact],[data-btedit],[data-xls],[data-mxdel],button[data-lx],[data-slotadd],[data-slotdel],[data-itadd],[data-itdel],[data-itop],button[data-sx],[data-mx],#demand-paste,#demand-apply,#fill-btn,[data-bump],#sel-btn,#copy-btn,#paste-btn,#tpl-starter,[data-gmode],[data-tpl],[data-cfgopen],#lg-forgot,[data-unmember],#cloud-btn,#cloud-signin,#cloud-signout,#cloud-retry,#cloud-version,#cloud-history,[data-restore],#cloud-use-shared,#cloud-upload-mine,#cloud-load-theirs,#cloud-keep-mine,[data-cfgtab],[data-dup],button[data-gs],[data-sort],[data-mv],[data-rsdel],#cfg-close,#cfg-close-save,#cfg-close-discard,[data-step],[data-brush],[data-bmode],[data-add],[data-del],[data-issue],[data-lmfix],[data-zoom],[data-grow],#cfg-save,#cfg-reset,#export-btn,#export-btn2,#import-btn,#seed-btn,[data-seed],#undo,#redo,[data-modal-close],#modal-copy,#import-confirm");
   if(!t)return;
   if(t.dataset.bump){const el=document.getElementById(t.dataset.bump);if(!el)return;el.value=Math.max(0,(parseInt(el.value,10)||0)+(+t.dataset.d));el.dispatchEvent(new Event("change",{bubbles:true}));return;}
   if(t.id==="sel-btn"){st.selMode=!st.selMode;st.pasting=false;renderToolbar();renderHover();toast(st.selMode?"Drag over the map to select an area, then Copy.":"Select is off.");return;}
@@ -1876,6 +1895,7 @@ document.addEventListener("click",e=>{
   if(t.dataset.del){const k=t.dataset.del,i=+t.dataset.i,it=st.draft[k][i];const n=it&&it._o?(usage()[k][it._o]||0):0;
     if(n&&!confirm('"'+(it.code||"")+'" is used '+n+" times on the map. Remove it anyway? Those places lose it."))return;
     st.draft[k].splice(i,1);markDirty();renderConfig();return;}
+  if(t.dataset.lmfix){const [x,y,nx,ny]=t.dataset.lmfix.split("|").map(Number);joinLandmark(x,y,nx,ny);return;}
   if(t.dataset.issue!==undefined){const i=st.issuesShown[+t.dataset.issue];if(!i)return;const B=computeBlocks();const bi=B.id[i.y*B.W+i.x];
     if(/block|gameplay|purchasable|operation|robbery/i.test(i.text)&&bi>=0){st.sel=B.blocks[bi].anchor;setStep("gameplay");}
     else{const map={"Lot without a neighborhood":"areas","Lot without a building":"buildings","Marker outside a lot":"buildings","Building on a cell that is not a lot":"buildings"};setStep(map[i.text]||"ground");}
