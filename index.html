@@ -685,7 +685,15 @@ function lookTiles(code,cur,seed,cell,want,single){const L=looksFor(code);const 
   const line=pick?(single?"The game puts this building here.":"This look has "+count(pick)+"."):cur==="none"?"No look. "+how:cur?"This look is not for this "+(cell?"cell":"block")+". "+how:how;
   const autoTile=auto?tile("","Auto: "+lookName(auto.id),auto.img,"Picked for you"+few(auto)):tile("","Auto: usual building","",single?"Same as before":"Old way");
   return'<div class="looks">'+autoTile+L.map(l=>tile(l.id,lookName(l.id),l.img,count(l)+few(l))).join("")+(single||!auto?"":tile("none","No template","",cell?"Old way, whole block":"Old way"))+'</div><p style="font-size:14px;margin:0">'+esc(line)+"</p>";}
-function lookSec(b,d){if(oneBuilding(b))return looksFor(blockCode(b)).length?'<div class="sec"><h3>Look</h3><p class="note">Which building the game puts on this block.</p>'+lookTiles(blockCode(b),d.look||"",cellName(b.ax,b.ay),"",0,true)+"</div>":"";
+function singleLookSec(b,d){const code=blockCode(b);if(!looksFor(code).length)return"";
+  if(b.cells.length===1||blockLandmark(b))return'<div class="sec"><h3>Look</h3><p class="note">Which building the game puts on this block.</p>'+lookTiles(code,d.look||"",cellName(b.ax,b.ay),"",0,true)+"</div>";
+  const cells=sortedCells(b);const names=cells.map(([x,y])=>cellName(x,y));const sel=names.indexOf(st.lookCell)>=0?st.lookCell:names[0];
+  const xs=cells.map(c=>c[0]);const w=Math.max(...xs)-Math.min(...xs)+1;
+  const h='<div class="sec"><h3>Look</h3><p class="note">This block has '+cells.length+" cells and each cell gets its own building. Click a cell, then pick its building below.</p>"+'<div class="cellpick" style="grid-template-columns:repeat('+w+',minmax(0,1fr))">'+names.map(n=>{const cur=cellLook(b,d,n);const L=cur?LOOKS.find(l=>l.id===cur):null;
+    return'<button type="button" class="look'+(n===sel?" on":"")+'" data-lookcell="'+esc(n)+'" aria-pressed="'+(n===sel)+'">'+(L&&L.img?'<img src="'+L.img+'" alt="">':"")+"<b>"+esc(n)+"</b><small>"+esc(L?lookName(L.id):"Auto: usual building")+"</small></button>";}).join("")+"</div></div>";
+  const at=cells[names.indexOf(sel)];
+  return h+'<div class="sec"><h3>Look for '+esc(sel)+"</h3>"+lookTiles(cellCode(b,at[0],at[1]),cellLook(b,d,sel),sel,sel,0,true)+"</div>";}
+function lookSec(b,d){if(oneBuilding(b))return singleLookSec(b,d);
   if(!hasLooks(b))return"";
   if(b.cells.length===1)return'<div class="sec"><h3>Look</h3><p class="note">How this block looks in the game. The playable buildings above go into the shops first, then the houses next to the street.</p>'+lookTiles(blockCode(b),d.look||"",cellName(b.ax,b.ay),"",(d.legal||0)+(d.ill||0))+"</div>";
   if(!isRect(b))return'<div class="sec"><h3>Look</h3><p class="note warn">This block is not a rectangle, so the game builds it without looks.</p></div>';
@@ -759,8 +767,8 @@ function issues(){
     if(b.cells.length>1&&hasLooks(b)&&!isRect(b))add("warn",b.ax,b.ay,"This block is not a rectangle, so the game builds it without looks");
     const bd=blockData(b);if(!bd){add("warn",b.ax,b.ay,"Block has no gameplay data");continue;}
     const d=normBlock(bd.data);
-    if(b.cells.length===1||oneBuilding(b))lookIssue(add,b.ax,b.ay,d.look,blockCode(b),"this block");
-    else if(isRect(b)&&allLooks(b))for(const [x,y] of sortedCells(b))lookIssue(add,x,y,cellLook(b,d,cellName(x,y)),cellCode(b,x,y),"this cell");
+    if(b.cells.length===1)lookIssue(add,b.ax,b.ay,d.look,blockCode(b),"this block");
+    else if(oneBuilding(b)||isRect(b)&&allLooks(b))for(const [x,y] of sortedCells(b))lookIssue(add,x,y,cellLook(b,d,cellName(x,y)),cellCode(b,x,y),"this cell");
     const short=lookShort(b,d);if(short)add("warn",b.ax,b.ay,short);
     if(d.robbery&&!I.robbery.has(d.robbery))add("error",b.ax,b.ay,'Unknown robbery level "'+d.robbery+'"');
     if(d.other&&!I.robbery.has(d.other))add("error",b.ax,b.ay,'Unknown robbery level "'+d.other+'"');
@@ -1861,7 +1869,7 @@ function buildExport(){
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){const c=cellAt(x,y);cells.push({cell:cellName(x,y),x,y,ground:terrainAt(x,y),lot:isLot(x,y),building:c.b||null,marker:null,neighborhood:c.n||null,owner:c.o||null});}
   const edges=Object.keys(st.d.edges).map(k=>{const p=k.split("_");return{dir:p[0],x:+p[1],y:+p[2],street:st.d.edges[k],between:edgeLabel(k)};});
   const blocks=computeBlocks().blocks.map(b=>{const bd=blockData(b);const d=normBlock(bd?bd.data:null);const ns=blockNbs(b);const nb=ns.length===1?ns[0]:null;const it=nb&&st.idx.neighborhoods.get(nb);const lm=blockLandmark(b);
-    return{id:cellName(b.ax,b.ay),cells:b.cells.map(([x,y])=>cellName(x,y)),neighborhood:nb,district:it&&it.district||null,template:d.tpl,blockType:d.bt,legal:d.legal,illegalCount:d.ill,notPlayable:d.nonPlay,buildings:blockTotal(d),purchasable:d.legal,illegal:d.illegal,robbery:d.robbery,otherRobbery:d.other,notes:d.notes,requiredIllegal:d.reqIll,requiredPurchase:d.reqBuy,random:d.buys.filter(x=>!x).length,landmark:lm,landmarkRecruitment:!!(lm&&d.lmRec),look:b.cells.length===1||oneBuilding(b)?(d.look||""):"",cellLooks:lm||b.cells.length===1||!isRect(b)||!allLooks(b)?[]:sortedCells(b).map(([x,y])=>cellName(x,y)).filter(c=>cellLook(b,d,c)).map(c=>({cell:c,look:cellLook(b,d,c)})),slots:lm?[]:d.slots.map(s=>({legal:s.biz||"*",illegal:s.it||"",illegalPool:(s.ills||[]).filter(c=>c!=="*"),recruitment:!!s.rec,notForSale:!!s.noBuy,owner:s.own||null,robbery:s.rob||null})),values:d.vals,valueList:pairs(d.vals)};});
+    return{id:cellName(b.ax,b.ay),cells:b.cells.map(([x,y])=>cellName(x,y)),neighborhood:nb,district:it&&it.district||null,template:d.tpl,blockType:d.bt,legal:d.legal,illegalCount:d.ill,notPlayable:d.nonPlay,buildings:blockTotal(d),purchasable:d.legal,illegal:d.illegal,robbery:d.robbery,otherRobbery:d.other,notes:d.notes,requiredIllegal:d.reqIll,requiredPurchase:d.reqBuy,random:d.buys.filter(x=>!x).length,landmark:lm,landmarkRecruitment:!!(lm&&d.lmRec),look:b.cells.length===1||lm?(d.look||""):"",cellLooks:lm||b.cells.length===1||!(oneBuilding(b)||isRect(b)&&allLooks(b))?[]:sortedCells(b).map(([x,y])=>cellName(x,y)).filter(c=>cellLook(b,d,c)).map(c=>({cell:c,look:cellLook(b,d,c)})),slots:lm?[]:d.slots.map(s=>({legal:s.biz||"*",illegal:s.it||"",illegalPool:(s.ills||[]).filter(c=>c!=="*"),recruitment:!!s.rec,notForSale:!!s.noBuy,owner:s.own||null,robbery:s.rob||null})),values:d.vals,valueList:pairs(d.vals)};});
   return{format:"philly-map-planner",version:1,exportedAt:new Date().toISOString(),source:st.d.source||null,grid:{width:W,height:H,cellMeters:+st.d.cfg.cellMeters||25,roadWidth:+st.d.cfg.roadWidth||14,sidewalk:+st.d.cfg.sidewalk||3,origin:"A1 is the top-left cell; x grows right, y grows down"},config:st.d.cfg,economy:economyExport(),cells,edges,blocks,review:st.d.review||[],issues:issues().map(i=>({severity:i.sev,cell:i.at,text:i.text}))};
 }
 function growGrid(side,n){
